@@ -1639,11 +1639,12 @@ export class ProblemToolSession {
     this.run.written++;
     this.run.discovery ??= { signalCount: 0, active: 0, inactive: 0, excludedUnattributed: 0 };
     if (status === 'active' || status === 'inactive') this.run.discovery[status]++;
+    const retractedCause = prior?.causal_features?.length && args.causalFeatureIds?.length === 0;
     const reviewAttribution =
       status === 'active' &&
+      !retractedCause &&
       (omittedCausalFeatureIds.length > 0 ||
-        ((!prior || args.causalFeatureIds === undefined) &&
-          !(event.causal_features ?? []).some((feature) => feature.type !== 'dependency')));
+        !(event.causal_features ?? []).some((feature) => feature.type !== 'dependency'));
     return {
       eventId: id,
       issueKey: identity.slice(PROBLEM_EVENT_PREFIX.length),
@@ -1670,8 +1671,29 @@ export class ProblemToolSession {
               ]
             : []
         ),
+        affectedEmitterEvidence: checks.flatMap((check) => {
+          if (!check.ref || check.outcome || !check.scope?.name) return [];
+          const emitter = affected.find(
+            (feature) =>
+              feature.subtype === 'service' &&
+              feature.source_id === check.sourceId &&
+              entityName(feature) === check.scope?.name &&
+              (feature.properties.service_namespace ?? feature.properties.namespace ?? '') ===
+                check.scope?.namespace
+          );
+          return emitter
+            ? [
+                {
+                  featureId: emitter.id,
+                  sourceId: check.sourceId,
+                  evidenceRef: check.ref,
+                  operation: check.scope.operation,
+                },
+              ]
+            : [];
+        }),
         attributionNextAction:
-          'The event is saved. Review where the measured failures originate. If an affected service produces the failed outcome itself, pass that same KI in causalFeatureIds on this event and cite the row. If it only forwards an error, check the explicitly named peer. Counts show impact; leave the cause open when the origin is ambiguous.',
+          'The event is saved. Review where the failure originates. affectedEmitterEvidence maps cited rows to reporting services even without outcome counts; inspect the row before assigning origin. If an affected service produces the failed outcome itself, pass that same KI in causalFeatureIds on this event and cite the row. If it only forwards an error, check the explicitly named peer. Counts show impact; leave the cause open when the origin is ambiguous.',
       }),
       omittedCausalFeatureIds,
       monitoringNextAction:

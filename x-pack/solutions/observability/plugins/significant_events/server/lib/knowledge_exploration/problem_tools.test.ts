@@ -525,6 +525,24 @@ describe('unified problem lifecycle', () => {
     expect(retracted).not.toHaveProperty('attributionNextAction');
   });
 
+  it('maps uncounted cited rows back to the affected emitter on an unattributed follow-up', async () => {
+    const agent = session();
+    const opened = await agent.execute('events', { ...input, outcome: undefined });
+    const updated = await agent.execute('events', {
+      ...input,
+      eventId: opened.eventId,
+      outcome: undefined,
+      causalFeatureIds: [],
+    });
+    expect(updated).toMatchObject({
+      measuredServiceFailures: [],
+      affectedEmitterEvidence: [
+        { featureId: 'service-api', sourceId: source.id, evidenceRef: 'row-1', operation: 'serve' },
+      ],
+      causalFeatureIds: [],
+    });
+  });
+
   it('keeps a successful affected boundary out of the measured failure list on review', async () => {
     const agent = session();
     const opened = await agent.execute('events', input);
