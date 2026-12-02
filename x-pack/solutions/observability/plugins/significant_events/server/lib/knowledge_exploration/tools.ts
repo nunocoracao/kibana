@@ -1830,7 +1830,13 @@ export class ExplorationToolSession {
           : undefined;
       return {
         results,
-        ...(comparison ? { baselineComparison: comparison.results } : {}),
+        ...(comparison
+          ? {
+              baselineComparison: comparison.results,
+              comparisonGuidance:
+                'This comparison window can already contain the incident. When fresh customer requests repeatedly terminate in server failures in both windows, report the active symptom now. Use earlier ordinary traffic to locate onset. For diagnostics, retries or expected rejections, verify a breached operation before reporting.',
+            }
+          : {}),
         ...(requestedTemplate !== args.template
           ? {
               templateRequested: requestedTemplate,
