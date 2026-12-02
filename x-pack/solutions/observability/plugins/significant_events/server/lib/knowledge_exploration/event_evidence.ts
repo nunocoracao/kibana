@@ -104,7 +104,13 @@ export function hasCausalServiceEvidence(feature: Feature, checks: EventEvidence
     const emitter = check.scope ?? eventRowScope(check);
     if (emitter.name === name && emitter.namespace === namespace) {
       // An access line proves what the caller received. The reporter can simply be forwarding it.
-      const sample = check.row.message || check.row['body.text'] || check.row.sample || '';
+      const sample =
+        check.row.message ||
+        check.row['body.text'] ||
+        check.row.body ||
+        check.row.sample ||
+        check.row.example ||
+        '';
       const accessLine =
         /"(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE) [^"]+ HTTP\/[\d.]+" \d{3}\b/i;
       return !accessLine.test(sample);
@@ -113,7 +119,10 @@ export function hasCausalServiceEvidence(feature: Feature, checks: EventEvidence
     return (
       directedPeers(row, [entity], check.sourceId, check.ref ?? '').length > 0 ||
       dependencyCandidates(row, [entity]).some(
-        (peer) => peer.basis === 'explicit_endpoint' || peer.basis === 'failed_target'
+        (peer) =>
+          peer.target === name &&
+          peer.targetNamespace === namespace &&
+          (peer.basis === 'explicit_endpoint' || peer.basis === 'failed_target')
       )
     );
   });

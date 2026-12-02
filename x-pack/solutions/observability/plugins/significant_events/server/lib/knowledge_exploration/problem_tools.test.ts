@@ -497,6 +497,77 @@ describe('unified problem lifecycle', () => {
     expect(updated.causalFeatureIds).toEqual([worker.id]);
   });
 
+  it('returns measured affected KI and row for attribution review, and stores both roles when confirmed', async () => {
+    const agent = session();
+    const opened = await agent.execute('events', input);
+    expect(opened).toMatchObject({
+      affectedEntities: ['service-api'],
+      causalFeatureIds: [],
+      measuredServiceFailures: [
+        { featureId: 'service-api', evidenceRef: 'row-1', failed: 20, operation: 'serve' },
+      ],
+    });
+    const updated = await agent.execute('events', {
+      ...input,
+      eventId: opened.eventId,
+      causalFeatureIds: ['service-api'],
+    });
+    expect(updated).not.toHaveProperty('attributionNextAction');
+    expect(events.get(String(opened.eventId))).toMatchObject({
+      blast_radius: [{ feature_id: 'service-api' }],
+      causal_features: [{ feature_id: 'service-api' }],
+    });
+    const retracted = await agent.execute('events', {
+      ...input,
+      eventId: opened.eventId,
+      causalFeatureIds: [],
+    });
+    expect(retracted).not.toHaveProperty('attributionNextAction');
+  });
+
+  it('keeps a successful affected boundary out of the measured failure list on review', async () => {
+    const agent = session();
+    const opened = await agent.execute('events', input);
+    const result = await agent.execute('events', {
+      ...input,
+      action: 'review',
+      eventId: opened.eventId,
+      evidenceRefs: ['healthy'],
+    });
+    expect(result).toMatchObject({ measuredServiceFailures: [], causalFeatureIds: [] });
+  });
+
+  it.each([
+    ['http://unrelated', false],
+    ['http://worker.other.svc.cluster.local', false],
+    ['http://worker.prod.svc.cluster.local', true],
+  ])('checks the actual peer identity cited in a failed call to %s', async (url, supported) => {
+    const worker = {
+      id: 'service-worker',
+      type: 'entity',
+      subtype: 'service',
+      source_id: source.id,
+      properties: { name: 'worker', service_namespace: 'prod' },
+    };
+    const api = {
+      ...worker,
+      id: 'service-api',
+      properties: { name: 'api', service_namespace: 'prod' },
+    };
+    getFeatures.mockResolvedValue({ hits: [api, worker] });
+    const [check] = mockEvidenceChecks();
+    mockEvidenceChecks.mockReturnValue([
+      { ...check, row: { ...check.row, message: `upstream request failed: ${url}` } },
+    ]);
+    const result = await session().execute('events', {
+      ...input,
+      featureIds: [api.id],
+      causalFeatureIds: [worker.id],
+    });
+    expect(result.affectedEntities).toEqual([api.id]);
+    expect(result.causalFeatureIds).toEqual(supported ? [worker.id] : []);
+  });
+
   it('keeps an access-log reporter out of the cause list when the evidence only shows the response', async () => {
     const [check] = mockEvidenceChecks();
     mockEvidenceChecks.mockReturnValue([

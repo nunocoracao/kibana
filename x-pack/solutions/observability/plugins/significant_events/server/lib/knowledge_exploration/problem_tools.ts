@@ -161,7 +161,7 @@ export const problemTools: Record<string, ToolDefinition> = {
   events: {
     ...discoveryTools.events,
     description:
-      'Index active/recovering events or use includeInactive with sourceIds and affected featureIds for recurrence lookup. Read by eventIds. Upsert with current evidenceRefs, affected featureIds, status and assessmentNote; new incidents also need issueKey, title, summary, severity and confidence. Reuse a matching eventId. Pass causalFeatureIds for evidence-backed originating entities; cite why in assessmentNote. Attach real ruleIds or signalRefs. Load manage-events for rating and recovery.',
+      'Index active/recovering events or use includeInactive with sourceIds and affected featureIds for recurrence lookup. Read by eventIds. Upsert with current evidenceRefs, affected featureIds, status and assessmentNote; new incidents also need issueKey, title, summary, severity and confidence. Reuse a matching eventId. The same KI can be affected and causal. When the evidence identifies the service responsible for the failing operation, include its ID in causalFeatureIds and explain why in assessmentNote. Attach real ruleIds or signalRefs. Load manage-events for rating and recovery.',
     schema: {
       type: 'object',
       required: ['action'],
@@ -201,10 +201,16 @@ export const problemTools: Record<string, ToolDefinition> = {
           description:
             'Stable operation and symptom slug, e.g. checkout-payment-timeout. Omit dates and run IDs. Letters are normalized to lowercase.',
         },
+        featureIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'On writes, source-local entity KIs experiencing impact (blast radius). A service whose own failing operation explains the event belongs here and in causalFeatureIds. On index, filters by affected entities.',
+        },
         causalFeatureIds: {
           ...boundedTexts(50, 255),
           description:
-            'Logical IDs of source-local KIs implicated by failure evidence. Include the service entity when identifiable. An affected caller or a known dependency alone is insufficient. Omit to retain the current episode’s attribution; pass [] to retract it.',
+            'Source-local KI IDs for likely failure origin. Include the same ID as featureIds when the affected service owns the failed operation. A caller that only relays a failure belongs in blast radius. Omit to retain the current episode’s attribution; pass [] to retract it.',
         },
         assessmentNote: boundedText(900),
         summary: boundedText(4000),
@@ -1633,6 +1639,11 @@ export class ProblemToolSession {
     this.run.written++;
     this.run.discovery ??= { signalCount: 0, active: 0, inactive: 0, excludedUnattributed: 0 };
     if (status === 'active' || status === 'inactive') this.run.discovery[status]++;
+    const reviewAttribution =
+      status === 'active' &&
+      (omittedCausalFeatureIds.length > 0 ||
+        ((!prior || args.causalFeatureIds === undefined) &&
+          !(event.causal_features ?? []).some((feature) => feature.type !== 'dependency')));
     return {
       eventId: id,
       issueKey: identity.slice(PROBLEM_EVENT_PREFIX.length),
@@ -1646,11 +1657,22 @@ export class ProblemToolSession {
       firingReferences: [...firings.values()],
       affectedEntities: affected.map((feature) => feature.id),
       causalFeatureIds: event.causal_features?.map((feature) => feature.feature_id) ?? [],
-      attributionNextAction:
-        status === 'active' &&
-        ((!prior && !event.causal_features?.length) || omittedCausalFeatureIds.length > 0)
-          ? 'The symptom is published. For a service cause, cite its own failing operation or a caller failure with an explicit upstream identity (e.g. upstream.service.name). A route or a healthy dependency only identifies context. If one focused check supports a cause, update this event and explain the link; otherwise leave attribution open.'
-          : undefined,
+      ...(reviewAttribution && {
+        measuredServiceFailures: checks.flatMap(({ ref, outcome }) =>
+          ref && outcome && outcome.failed > 0
+            ? [
+                {
+                  featureId: outcome.entityId,
+                  operation: outcome.operation,
+                  failed: outcome.failed,
+                  evidenceRef: ref,
+                },
+              ]
+            : []
+        ),
+        attributionNextAction:
+          'The event is saved. Review where the measured failures originate. If an affected service produces the failed outcome itself, pass that same KI in causalFeatureIds on this event and cite the row. If it only forwards an error, check the explicitly named peer. Counts show impact; leave the cause open when the origin is ambiguous.',
+      }),
       omittedCausalFeatureIds,
       monitoringNextAction:
         status === 'active' && !references.some((reference) => reference.ruleId)
