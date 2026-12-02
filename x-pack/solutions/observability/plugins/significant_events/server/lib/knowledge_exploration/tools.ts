@@ -1377,6 +1377,37 @@ export class ExplorationToolSession {
         interpretation:
           'Warning/error counts are unsampled log records over this interval. Inspect the examples, including sparse services; measure the affected operation and compare a normal window before declaring impact. The count column covers the shorter emitter census.',
       }),
+      ...((http || triage) && {
+        failureLeads: rows
+          .slice(0, 200)
+          .flatMap((row, i) =>
+            Number(row.http_5xx) > 0 ||
+            Number(row.error_records) > 0 ||
+            Number(row.warning_records) > 0
+              ? [
+                  {
+                    service: row.service_name,
+                    namespace: row.namespace,
+                    responses5xx: Number(row.http_5xx) || 0,
+                    errorRecords: Number(row.error_records) || 0,
+                    warningRecords: Number(row.warning_records) || 0,
+                    warningExample: row.warning_example?.slice(0, 240),
+                    errorExample: row.error_example?.slice(0, 240),
+                    ref: refs[i],
+                  },
+                ]
+              : []
+          )
+          .sort(
+            (a, b) =>
+              Number(b.responses5xx > 0) - Number(a.responses5xx > 0) ||
+              b.errorRecords - a.errorRecords ||
+              b.warningRecords - a.warningRecords
+          )
+          .slice(0, 8),
+        failureLeadGuidance:
+          'Check failing operations before surveying successful emitters. Use a short unsampled read of the failing caller operation and a plausible originating service’s own error. Correlate by request, named call or matching operation and timing. Read a warning for the actual operation outcome. Log level alone cannot establish impact.',
+      }),
       services: rows.slice(0, 200).map((row, index) => ({ ...row, ref: refs[index] })),
       truncated: rows.length > 200,
     };
@@ -2142,16 +2173,42 @@ export class ExplorationToolSession {
           'Volume probe did not return a valid count; do not assume this source is empty.'
         );
       const volume = summarizeVolume(count, minutes, Date.now() - started);
+      let recentWindow;
+      if (
+        source.type === 'logs' &&
+        !endOffsetMinutes &&
+        minutes > 3 &&
+        volume.countRelation === 'gte' &&
+        volume.elapsedMs < 1000
+      ) {
+        // A capped hourly count cannot tell us whether the three-minute outcome census is cheap.
+        const recentStarted = Date.now();
+        try {
+          const recent = await probe(3);
+          const documents = recent.values[0]?.[0];
+          if (!recent.is_partial && typeof documents === 'number' && documents >= 0)
+            recentWindow = summarizeVolume(documents, 3, Date.now() - recentStarted);
+        } catch {
+          this.signal.throwIfAborted(); // The original volume observation is still valid.
+        }
+      }
       if (!endOffsetMinutes) {
+        const planning = recentWindow ?? volume;
         const boundedMinutes =
-          volume.countRelation === 'eq' && volume.elapsedMs < 1000 && volume.documentsPerSecond > 0
-            ? Math.min(10, Math.floor(10000 / (60 * volume.documentsPerSecond)))
+          planning.countRelation === 'eq' &&
+          planning.elapsedMs < 1000 &&
+          planning.documentsPerSecond > 0
+            ? Math.min(
+                recentWindow ? 3 : 10,
+                Math.floor(10000 / (60 * planning.documentsPerSecond))
+              )
             : 0;
         this.exceptionWindowMinutes.set(source.id, boundedMinutes);
       }
       return {
         sourceId: source.id,
         query: volumeQuery(source.view_name, minutes, endOffsetMinutes),
+        ...(recentWindow && { recentWindow: { lookbackMinutes: 3, ...recentWindow } }),
         lookbackMinutes: minutes,
         ...(minutes !== lookbackMinutes
           ? {
@@ -2602,6 +2659,11 @@ export class ExplorationToolSession {
       throw new Error(
         'Telemetry query returned partial results. Narrow the window/scope before using counts as evidence.'
       );
+    if (args.template === 'custom' && /\bLIKE\s+"(?:%[^"\n*?]*|[^"\n*?]+%)"/i.test(pipeline)) {
+      warnings.push(
+        'ES|QL LIKE matches percent signs literally. If you intended a prefix or substring, rerun with * (for example LIKE "*timeout*") before using these counts as evidence. Keep % when searching for a literal percentage.'
+      );
+    }
     if (
       args.template === 'custom' &&
       /JSON_EXTRACT\([^,]+,\s*"[^"\[\]]*\.[^"\[\]]*"\s*\)/i.test(pipeline) &&

@@ -460,6 +460,89 @@ describe('unified problem lifecycle', () => {
     });
   });
 
+  it('publishes the symptom without blaming a service named only in the caller route', async () => {
+    const agent = session();
+    const [check] = mockEvidenceChecks();
+    const worker = {
+      id: 'service-worker',
+      type: 'entity',
+      subtype: 'service',
+      source_id: source.id,
+      properties: { name: 'worker', service_namespace: 'prod' },
+    };
+    const api = {
+      ...worker,
+      id: 'service-api',
+      properties: { name: 'api', service_namespace: 'prod' },
+    };
+    getFeatures.mockResolvedValue({ hits: [api, worker] });
+    const row = {
+      ...check.row,
+      'service.name': 'api',
+      'service.namespace': 'prod',
+      route: '/worker',
+    };
+    mockEvidenceChecks.mockReturnValue([{ ...check, row }]);
+    const args = { ...input, featureIds: [api.id], causalFeatureIds: [worker.id] };
+    const opened = await agent.execute('events', args);
+    expect(opened).toMatchObject({
+      status: 'active',
+      causalFeatureIds: [],
+      omittedCausalFeatureIds: [worker.id],
+    });
+    mockEvidenceChecks.mockReturnValue([
+      { ...check, row: { ...row, 'upstream.service.name': 'worker' } },
+    ]);
+    const updated = await agent.execute('events', { ...args, eventId: opened.eventId });
+    expect(updated.causalFeatureIds).toEqual([worker.id]);
+  });
+
+  it('keeps an access-log reporter out of the cause list when the evidence only shows the response', async () => {
+    const [check] = mockEvidenceChecks();
+    mockEvidenceChecks.mockReturnValue([
+      { ...check, row: { ...check.row, message: '"POST /checkout HTTP/1.1" 504 0' } },
+    ]);
+    const result = await session().execute('events', {
+      ...input,
+      causalFeatureIds: ['service-api'],
+    });
+    expect(result).toMatchObject({
+      status: 'active',
+      causalFeatureIds: [],
+      omittedCausalFeatureIds: ['service-api'],
+    });
+  });
+
+  it('keeps attribution through follow-up writes and recovery, but resets it on recurrence', async () => {
+    const agent = session();
+    const { eventId } = await agent.execute('events', {
+      ...input,
+      causalFeatureIds: ['service-api'],
+    });
+    for (const change of [
+      { action: 'review' },
+      {},
+      { causalFeatureIds: ['unknown'] },
+      { status: 'inactive' },
+    ]) {
+      const result = await agent.execute('events', { ...input, eventId, ...change });
+      expect(result.causalFeatureIds).toEqual(['service-api']);
+      expect(events.get(String(eventId))?.causal_features?.[0].name).toBe('api');
+    }
+    await agent.execute('events', { ...input, eventId });
+    expect(events.get(String(eventId))?.causal_features).toEqual([]);
+  });
+
+  it('retracts a previously supported cause without closing the symptom', async () => {
+    const agent = session();
+    const { eventId } = await agent.execute('events', {
+      ...input,
+      causalFeatureIds: ['service-api'],
+    });
+    await agent.execute('events', { ...input, eventId, causalFeatureIds: [] });
+    expect(events.get(String(eventId))).toMatchObject({ status: 'active', causal_features: [] });
+  });
+
   it('allows closure when the agent judges the residual failure rate to be normal', async () => {
     const { eventId } = await session().execute('events', input);
     const check = mockEvidenceChecks()[0];

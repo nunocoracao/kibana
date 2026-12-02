@@ -20,6 +20,7 @@ import { explorationTools, ExplorationToolSession } from './tools';
 import {
   collectEventOutcomes,
   eventRowScope,
+  hasCausalServiceEvidence,
   buildEventQuerySignals,
   resolveEventFeatures,
   type EventEvidenceCheck,
@@ -73,7 +74,7 @@ const eventInput = lazySchema(() =>
     featureIds: z.array(text).max(50).default([]),
     queryIds: z.array(text).max(25).default([]),
     ruleIds: z.array(text).max(10).default([]),
-    causalFeatureIds: z.array(text).max(50).default([]),
+    causalFeatureIds: z.array(text).max(50).optional(),
     title: z.string().min(1).max(255).optional(),
     summary: z.string().min(1).max(4000).optional(),
     assessmentNote: z.string().min(1).max(900).optional(),
@@ -160,7 +161,7 @@ export const problemTools: Record<string, ToolDefinition> = {
   events: {
     ...discoveryTools.events,
     description:
-      'Index active/recovering events or use includeInactive with sourceIds and affected featureIds for recurrence lookup. Read by eventIds. Upsert with current evidenceRefs, affected featureIds, status and assessmentNote; new incidents also need issueKey, title, summary, severity and confidence. Reuse a matching eventId. Attach real ruleIds or signalRefs. Load manage-events for rating and recovery.',
+      'Index active/recovering events or use includeInactive with sourceIds and affected featureIds for recurrence lookup. Read by eventIds. Upsert with current evidenceRefs, affected featureIds, status and assessmentNote; new incidents also need issueKey, title, summary, severity and confidence. Reuse a matching eventId. Pass causalFeatureIds for evidence-backed originating entities; cite why in assessmentNote. Attach real ruleIds or signalRefs. Load manage-events for rating and recovery.',
     schema: {
       type: 'object',
       required: ['action'],
@@ -199,6 +200,11 @@ export const problemTools: Record<string, ToolDefinition> = {
           ...boundedText(180),
           description:
             'Stable operation and symptom slug, e.g. checkout-payment-timeout. Omit dates and run IDs. Letters are normalized to lowercase.',
+        },
+        causalFeatureIds: {
+          ...boundedTexts(50, 255),
+          description:
+            'Logical IDs of source-local KIs implicated by failure evidence. Include the service entity when identifiable. An affected caller or a known dependency alone is insufficient. Omit to retain the current episode’s attribution; pass [] to retract it.',
         },
         assessmentNote: boundedText(900),
         summary: boundedText(4000),
@@ -1430,7 +1436,8 @@ export class ProblemToolSession {
       throw new Error(
         'Identify at least one actually affected entity: pass its source-local featureIds, or cite rows with its service name and namespace. Save a verified entity KI first if it is not known.'
       );
-    const extraCausalIds = args.causalFeatureIds.filter(
+    const causalIds = args.causalFeatureIds ?? [];
+    const extraCausalIds = causalIds.filter(
       (featureId) => !features.some((feature) => feature.id === featureId)
     );
     const causalCandidates = extraCausalIds.length
@@ -1444,9 +1451,15 @@ export class ProblemToolSession {
           ).hits,
         ]
       : features;
-    const causalFeatures = causalCandidates.filter((feature) =>
-      args.causalFeatureIds.includes(feature.id)
+    const causalFeatures = causalCandidates.filter(
+      (feature) => causalIds.includes(feature.id) && hasCausalServiceEvidence(feature, checks)
     );
+    const omittedCausalFeatureIds = causalIds.filter(
+      (id) => !causalFeatures.some((f) => f.id === id)
+    );
+    const retainAttribution =
+      prior?.status === 'active' &&
+      (args.causalFeatureIds === undefined || (causalIds.length > 0 && !causalFeatures.length));
     const status = reviewing ? prior?.status : args.status;
     if (!prior && (args.severity === undefined || args.confidence === undefined))
       throw new Error(
@@ -1589,17 +1602,19 @@ export class ProblemToolSession {
         name: entityName(feature) || feature.title || feature.id,
         source_id: feature.source_id,
       })),
-      causal_features:
-        reviewing && !args.causalFeatureIds.length
-          ? prior?.causal_features
-          : causalFeatures.map((feature) => ({
-              feature_id: feature.id,
-              type: feature.type,
-              subtype: feature.subtype,
-              name:
-                (feature.type === 'entity' && entityName(feature)) || feature.title || feature.id,
-              source_id: feature.source_id,
-            })),
+      causal_features: retainAttribution
+        ? prior?.causal_features?.filter((feature) =>
+            feature.source_id
+              ? sourceIds.includes(feature.source_id)
+              : prior?.source_ids.every((sourceId) => sourceIds.includes(sourceId))
+          )
+        : causalFeatures.map((feature) => ({
+            feature_id: feature.id,
+            type: feature.type,
+            subtype: feature.subtype,
+            name: (feature.type === 'entity' && entityName(feature)) || feature.title || feature.id,
+            source_id: feature.source_id,
+          })),
     });
     this.signal.throwIfAborted();
     if (prior) {
@@ -1630,9 +1645,13 @@ export class ProblemToolSession {
       monitoringReferences: references,
       firingReferences: [...firings.values()],
       affectedEntities: affected.map((feature) => feature.id),
-      omittedCausalFeatureIds: args.causalFeatureIds.filter(
-        (id) => !causalFeatures.some((f) => f.id === id)
-      ),
+      causalFeatureIds: event.causal_features?.map((feature) => feature.feature_id) ?? [],
+      attributionNextAction:
+        status === 'active' &&
+        ((!prior && !event.causal_features?.length) || omittedCausalFeatureIds.length > 0)
+          ? 'The symptom is published. For a service cause, cite its own failing operation or a caller failure with an explicit upstream identity (e.g. upstream.service.name). A route or a healthy dependency only identifies context. If one focused check supports a cause, update this event and explain the link; otherwise leave attribution open.'
+          : undefined,
+      omittedCausalFeatureIds,
       monitoringNextAction:
         status === 'active' && !references.some((reference) => reference.ruleId)
           ? 'Use monitoring_inventory and monitoring_rules to validate or create native coverage for this event and its measured failure condition. Update this event with actual ruleIds/queryIds. If coverage is blocked, give the concrete monitoringBlocker at finish; the current query signals remain inspectable.'

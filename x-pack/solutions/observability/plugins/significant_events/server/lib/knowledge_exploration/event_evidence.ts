@@ -8,7 +8,7 @@
 import { Parser } from '@elastic/esql';
 import { entityName } from './source_scope';
 import type { Feature, SignalEntry, SignificantEvent } from '@kbn/significant-events-schema';
-import { rowIdentity } from './dependency_evidence';
+import { dependencyCandidates, directedPeers, rowIdentity } from './dependency_evidence';
 
 export interface EventEvidenceCheck {
   sourceId: string;
@@ -88,6 +88,35 @@ export function eventRowScope({ row, query }: Pick<EventEvidenceCheck, 'query' |
     namespace: identity.namespace || scoped.namespace,
     operation: operation || (serviceOnly ? 'All operations' : undefined),
   };
+}
+
+/** A route names an operation. To attribute a service, its identity must also be in the cited telemetry. */
+export function hasCausalServiceEvidence(feature: Feature, checks: EventEvidenceCheck[]): boolean {
+  if (feature.type !== 'entity' || feature.subtype !== 'service') return true;
+  const name = entityName(feature);
+  if (!name) return false;
+  const namespace = String(
+    feature.properties.service_namespace ?? feature.properties.namespace ?? ''
+  );
+  const entity = { name, namespace };
+  return checks.some((check) => {
+    if (check.sourceId !== feature.source_id) return false;
+    const emitter = check.scope ?? eventRowScope(check);
+    if (emitter.name === name && emitter.namespace === namespace) {
+      // An access line proves what the caller received. The reporter can simply be forwarding it.
+      const sample = check.row.message || check.row['body.text'] || check.row.sample || '';
+      const accessLine =
+        /"(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE) [^"]+ HTTP\/[\d.]+" \d{3}\b/i;
+      return !accessLine.test(sample);
+    }
+    const row = { ...check.row, service_name: emitter.name, service_namespace: emitter.namespace };
+    return (
+      directedPeers(row, [entity], check.sourceId, check.ref ?? '').length > 0 ||
+      dependencyCandidates(row, [entity]).some(
+        (peer) => peer.basis === 'explicit_endpoint' || peer.basis === 'failed_target'
+      )
+    );
+  });
 }
 
 type OutcomeFields = Pick<

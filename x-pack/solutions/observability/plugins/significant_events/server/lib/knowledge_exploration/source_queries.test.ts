@@ -357,6 +357,25 @@ describe('source query planning and evidence', () => {
       expect(schema?.safeParse({ ...args, sampleProbability }).success).toBe(false);
   });
 
+  it('measures the current three minutes before planning log scans when a longer count hits its cap', async () => {
+    query.mockResolvedValueOnce({ values: [[10001]] }).mockResolvedValueOnce({ values: [[450]] });
+    const result = await session.execute('source_esql', {
+      sourceIds: ['source'],
+      template: 'volume',
+      lookbackMinutes: 60,
+    });
+    expect(query.mock.calls[1][0].query).toContain('NOW() - 3 minutes');
+    expect(result).toMatchObject({
+      results: [
+        {
+          documents: 10000,
+          countRelation: 'gte',
+          recentWindow: { lookbackMinutes: 3, documents: 450, countRelation: 'eq' },
+        },
+      ],
+    });
+  });
+
   it('retries a partial volume probe once and labels the actual historical window', async () => {
     query
       .mockResolvedValueOnce({ is_partial: true, values: [[999]] })
@@ -687,6 +706,23 @@ describe('source query planning and evidence', () => {
     }
   );
 
+  it.each([
+    ['LIKE "%timeout%"', true],
+    ['LIKE "timeout%"', true],
+    ['LIKE "*timeout*"', false],
+    ['RLIKE ".*timeout.*"', false],
+  ])('flags SQL-style wildcard counts without changing the query: %s', async (pattern, warn) => {
+    await session.execute('source_esql', args);
+    const result = await session.execute('source_esql', {
+      ...args,
+      pipeline: `| WHERE \`service.name\` ${pattern} | STATS records=COUNT(*)`,
+    });
+    const output = JSON.stringify(result.results);
+    expect(output.includes('matches percent signs literally')).toBe(warn);
+    expect(query.mock.calls.map(([call]) => call.query)).toContainEqual(
+      expect.stringContaining(pattern)
+    );
+  });
   it('does not record partial query results as usable current evidence', async () => {
     await session.execute('source_esql', args);
     query.mockResolvedValue({
@@ -731,6 +767,9 @@ describe('source query planning and evidence', () => {
   });
 
   it('surfaces bounded current emitters even when the first actual read targets an old incident', async () => {
+    jest
+      .mocked(getEsqlColumnSchema)
+      .mockResolvedValue([...columns, { name: 'http.response.status_code', type: 'long' }]);
     await session.execute('source_esql', args);
     query.mockImplementation(async ({ query: esql }: { query: string }) =>
       esql.includes('BY service_name=')
@@ -739,8 +778,9 @@ describe('source query planning and evidence', () => {
               { name: 'service_name', type: 'keyword' },
               { name: 'namespace', type: 'keyword' },
               { name: 'count', type: 'long' },
+              { name: 'http_5xx', type: 'long' },
             ],
-            values: [['new-worker', 'prod', 12]],
+            values: [['new-worker', 'prod', 12, 2]],
           }
         : { columns: [{ name: 'n', type: 'long' }], values: [[20]] }
     );
@@ -754,6 +794,7 @@ describe('source query planning and evidence', () => {
         source: {
           services: {
             window: { lookbackMinutes: 3, endOffsetMinutes: 0 },
+            failureLeads: [{ service: 'new-worker', responses5xx: 2, ref: expect.any(String) }],
             services: [{ service_name: 'new-worker', namespace: 'prod' }],
           },
         },
