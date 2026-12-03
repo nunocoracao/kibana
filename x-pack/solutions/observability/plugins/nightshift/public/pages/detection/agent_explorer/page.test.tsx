@@ -199,7 +199,7 @@ it('groups specialist work under its task and preserves the report when model ac
     },
   ];
   mount();
-  expect(await screen.findByText('Detection Agent is waiting for Rule Setter')).toBeVisible();
+  expect(await screen.findByText('detection-engine.one is waiting for Rule Setter')).toBeVisible();
   const toggle = screen.getByRole('button', { name: 'Rule Setter' });
   expect(toggle).toHaveAttribute('aria-expanded', 'true');
   fireEvent.click(screen.getByTestId('nightshiftAgentExplorerShowModels'));
@@ -222,7 +222,7 @@ it('groups specialist work under its task and preserves the report when model ac
     await client.invalidateQueries({ queryKey: PROBLEM_AGENT_RUN_QUERY_KEY });
   });
   await waitFor(() =>
-    expect(screen.queryByText('Detection Agent is waiting for Rule Setter')).not.toBeInTheDocument()
+    expect(screen.queryByText('detection-engine.one is waiting for Rule Setter')).not.toBeInTheDocument()
   );
   fireEvent.click(toggle);
   expect(await screen.findByText('Rule abc covers payments')).toBeVisible();

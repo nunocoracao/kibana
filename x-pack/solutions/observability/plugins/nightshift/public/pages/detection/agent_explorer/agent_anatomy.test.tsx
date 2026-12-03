@@ -49,7 +49,7 @@ const child: ExplorationAgentAnatomy = {
 };
 const root: ExplorationAgentAnatomy = {
   id: 'detection',
-  name: 'Detection Agent',
+  name: 'detection-engine.one',
   description: 'Find current problems.',
   model: 'Selected model',
   connectorId: 'selected',

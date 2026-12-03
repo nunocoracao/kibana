@@ -35,7 +35,7 @@ const labels = {
   title: i18n.translate('xpack.nightshift.agentSources.title', { defaultMessage: 'Sources' }),
   description: i18n.translate('xpack.nightshift.agentSources.description', {
     defaultMessage:
-      'Choose the telemetry the Detection Agent can read. Adding a source does not start a run. Use Agent Explorer to run or schedule the agent.',
+      'Choose the telemetry detection-engine.one can read. Adding a source does not start a run. Use Agent Explorer to run or schedule the agent.',
   }),
   create: i18n.translate('xpack.nightshift.agentSources.create', { defaultMessage: 'Add source' }),
   name: i18n.translate('xpack.nightshift.agentSources.name', { defaultMessage: 'Name' }),

@@ -119,7 +119,7 @@ export const problemTools: Record<string, ToolDefinition> = {
   knowledge_indicators: {
     ...explorationTools.knowledge_indicators,
     description:
-      'Index, read and upsert source-local knowledge indicators and reusable queries. countOnly gives totals; use kind, sourceId, query and cursor to narrow indexes, and ids for details. Send one upsert per source with its exact top-level sourceId. Ground features in its evidence_refs. KI confidence uses 0–100. For event-linked lessons use maintain-coverage.',
+      'Index, read and upsert source-local knowledge indicators and reusable queries. countOnly gives totals; use kind, sourceId, query and cursor to narrow indexes, and ids for details. Before creating a service entity, search its source by service name and verify namespace. Reuse the matching logical ID for writes and event links. Send one upsert per source with its exact top-level sourceId. Ground features in its evidence_refs. KI confidence uses 0–100. For event-linked lessons use maintain-coverage.',
   },
   rule_change_points: {
     ...discoveryTools.rule_change_points,
@@ -437,7 +437,7 @@ export class ProblemToolSession {
       );
       if (!skill)
         return {
-          error: 'Unknown Detection Agent skill',
+          error: 'Unknown detection-engine.one skill',
           available: detectionSkills.map((entry) => entry.name),
         };
       return { name: skill.name, content: skill.content };

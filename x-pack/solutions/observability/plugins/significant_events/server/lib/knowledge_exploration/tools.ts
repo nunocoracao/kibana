@@ -369,7 +369,11 @@ export const explorationTools: ToolDefinitions = {
                 type: 'string',
                 enum: ['entity', 'dependency', 'infrastructure', 'technology', 'schema'],
               },
-              subtype: { type: 'string' },
+              subtype: {
+                type: 'string',
+                description:
+                  'A service is type=entity, subtype=service. A directed call is type=dependency with subtype=service_dependency or database_connection and properties.source and properties.target.',
+              },
               title: { type: 'string' },
               description: { type: 'string' },
               properties: {

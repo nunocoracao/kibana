@@ -520,8 +520,8 @@ export class KnowledgeExplorationService {
       model: 'GPT-6 Luna Pro',
     };
     return {
-      id: 'nightshift-detection-agent',
-      name: 'Detection Agent',
+      id: 'detection-engine.one',
+      name: 'detection-engine.one',
       description:
         'Find current problems, verify recovery, and improve system knowledge and monitoring.',
       defaultModel,
@@ -557,7 +557,7 @@ export class KnowledgeExplorationService {
         {
           name: 'Recent feedback and unfinished work',
           scope: 'Kibana space',
-          storage: 'Detection Agent state',
+          storage: 'detection-engine.one state',
           lifetime: 'Across runs; cleared with run-history reset',
         },
         {

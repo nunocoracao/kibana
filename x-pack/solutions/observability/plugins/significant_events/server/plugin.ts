@@ -451,7 +451,7 @@ export class SignificantEventsPlugin
 
     plugins.taskManager.registerTaskDefinitions({
       'nightshiftProblemAgent:run': {
-        title: 'Nightshift Detection Agent',
+        title: 'detection-engine.one',
         description: 'Runs the unified detection agent with the scheduling user credentials.',
         timeout: '22m',
         createTaskRunner: ({ taskInstance, fakeRequest, signal }) => ({

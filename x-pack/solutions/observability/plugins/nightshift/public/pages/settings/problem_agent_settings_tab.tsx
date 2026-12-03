@@ -21,7 +21,7 @@ export const ProblemAgentSettingsTab = () => {
   return (
     <SettingsSection
       title={i18n.translate('xpack.nightshift.settings.problemAgent.title', {
-        defaultMessage: 'Detection Agent',
+        defaultMessage: 'detection-engine.one',
       })}
       data-test-subj="nightshiftDetectionProcessSection"
     >

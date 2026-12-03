@@ -49,7 +49,7 @@ import { groupActivity, specialistName, SpecialistActivity } from './specialist_
 
 const copy = {
   title: i18n.translate('xpack.nightshift.problemAgent.title', {
-    defaultMessage: 'Detection Agent',
+    defaultMessage: 'detection-engine.one',
   }),
   run: i18n.translate('xpack.nightshift.problemAgent.run', { defaultMessage: 'Run now' }),
   stop: i18n.translate('xpack.nightshift.problemAgent.stop', { defaultMessage: 'Stop' }),
@@ -536,7 +536,7 @@ export const AgentExplorer = (): React.ReactElement => {
             <EuiText size="s" role="status">
               <strong>
                 {i18n.translate('xpack.nightshift.specialist.waiting', {
-                  defaultMessage: 'Detection Agent is waiting for {name}',
+                  defaultMessage: 'detection-engine.one is waiting for {name}',
                   values: { name: specialistName(waiting) },
                 })}
               </strong>
